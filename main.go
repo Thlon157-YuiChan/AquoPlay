@@ -109,10 +109,10 @@ func playCmd(url string, rec recording) tea.Cmd {
 	title := recorder.ShellQuote(rec.Title)
 	if mpvBin != "" {
 		playerBin = mpvBin
-		playerArgs = fmt.Sprintf("--no-terminal --force-seekable=no --cache=yes --title=%s -", title)
+		playerArgs = fmt.Sprintf("--no-terminal --force-seekable=no --cache=yes --demuxer-max-bytes=512MiB --demuxer-max-back-bytes=512MiB --cache-pause=no --keep-open=yes --title=%s -", title)
 	} else {
 		playerBin = ffplayBin
-		playerArgs = fmt.Sprintf("-loglevel panic -nostats -autoexit -window_title %s -i pipe:0", title)
+		playerArgs = fmt.Sprintf("-loglevel panic -nostats -autoexit -infbuf -window_title %s -i pipe:0", title)
 	}
 
 	cmd, clean, err := recorder.PlayCommand(url, rec, playerBin, playerArgs)

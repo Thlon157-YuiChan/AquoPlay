@@ -2,7 +2,9 @@
 """Stream a recording from a DTCP-IP recorder, falling back to direct HTTP for
 recordings whose content encryption mode (E-EMI) is not supported by pydtcpip."""
 import asyncio
+import queue
 import sys
+import threading
 
 
 def pick_resource(recording):
@@ -15,6 +17,45 @@ def pick_resource(recording):
     if recording.resources:
         return recording.resources[0]
     return None
+
+
+class StreamWriter:
+    """Decouples network reads from stdout writes via a bounded queue so that a
+    slow/stalled player does not block the DTCP receive loop (which would make
+    the recorder time out and truncate the stream)."""
+
+    def __init__(self, max_chunks=256):
+        self.q = queue.Queue(maxsize=max_chunks)
+        self.stop = threading.Event()
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def _run(self):
+        while not self.stop.is_set():
+            try:
+                data = self.q.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            if data is None:
+                break
+            try:
+                sys.stdout.buffer.write(data)
+                sys.stdout.buffer.flush()
+            except BrokenPipeError:
+                self.stop.set()
+                break
+
+    def write(self, data):
+        if self.stop.is_set():
+            return
+        self.q.put(data)
+
+    def close(self):
+        try:
+            self.q.put(None)
+        except Exception:
+            pass
+        self.thread.join(timeout=5)
 
 
 async def main() -> None:
@@ -58,22 +99,29 @@ async def main() -> None:
 
         # Try DTCP-IP streaming first
         try:
+            writer = StreamWriter()
             async with DTCPClient(creds, srm=store.load_srm(), on_srm_update=store.save_srm) as client:
                 chunks_received = False
 
                 async def on_data(data: bytes) -> None:
                     nonlocal chunks_received
                     chunks_received = True
-                    sys.stdout.buffer.write(data)
-                    sys.stdout.buffer.flush()
+                    writer.write(data)
 
                 await client.stream(resource, on_data)
+            writer.close()
             return
         except BrokenPipeError:
             return  # Player closed; not an error
         except Exception as ex:
-            if "Unsupported content encryption mode" in str(ex):
+            msg = str(ex)
+            if "Unsupported content encryption mode" in msg:
                 pass  # Fall through to direct HTTP streaming below
+            elif "media HTTP body ended before all data arrived" in msg or "Response payload is not completed" in msg:
+                # Recorder closed early (often after a seek). Exit cleanly so
+                # the player keeps the already-buffered portion instead of
+                # aborting with a traceback.
+                return
             else:
                 print(f"DTCP stream failed: {ex}", file=sys.stderr)
                 raise
@@ -81,16 +129,18 @@ async def main() -> None:
         # Direct HTTP streaming for unsupported E-EMI (e.g., E-EMI 0x0)
         import urllib.request
 
+        writer = StreamWriter()
         req = urllib.request.urlopen(target_url)
         try:
             while True:
                 data = req.read(65536)
                 if not data:
                     break
-                sys.stdout.buffer.write(data)
-                sys.stdout.buffer.flush()
+                writer.write(data)
         except BrokenPipeError:
             return  # Player closed; not an error
+        finally:
+            writer.close()
 
 
 if __name__ == "__main__":

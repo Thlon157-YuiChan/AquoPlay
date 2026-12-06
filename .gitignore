@@ -1,3 +1,4 @@
 aquoplay
 *.log
 aquoplay-linux-*
+__pycache__/
