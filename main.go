@@ -493,6 +493,9 @@ func main() {
 		case tcell.KeyCtrlC:
 			app.Stop()
 			return nil
+		case tcell.KeyEnter:
+			handleSelect()
+			return nil
 		}
 		switch event.Rune() {
 		case 'q':
