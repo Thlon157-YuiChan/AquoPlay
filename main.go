@@ -57,6 +57,7 @@ var (
 	app        *tview.Application
 	mainList   *tview.List
 	statusView *tview.TextView
+	helpView   *tview.TextView
 )
 
 func (s *appState) subFolders(parentID string) []folder {
@@ -326,23 +327,17 @@ func playRecording(rec recording) {
 		playerBin = ffplayBin
 		playerArgs = fmt.Sprintf("-loglevel panic -nostats -autoexit -infbuf -window_title %s -i pipe:0", title)
 	}
-	go func() {
-		cmd, clean, err := recorder.PlayCommand(state.serverURL, rec, playerBin, playerArgs)
-		if err != nil {
-			clean()
-			app.QueueUpdateDraw(func() {
-				setStatus("再生に失敗しました: " + err.Error())
-			})
-			return
-		}
-		app.Suspend(func() {
-			cmd.Run()
-		})
+	cmd, clean, err := recorder.PlayCommand(state.serverURL, rec, playerBin, playerArgs)
+	if err != nil {
 		clean()
-		app.QueueUpdateDraw(func() {
-			setStatus("")
-		})
-	}()
+		setStatus("再生に失敗しました: " + err.Error())
+		return
+	}
+	app.Suspend(func() {
+		cmd.Run()
+	})
+	clean()
+	setStatus("")
 }
 
 func reloadBrowse() {
@@ -476,8 +471,13 @@ func main() {
 	statusView = tview.NewTextView().SetDynamicColors(true)
 	statusView.SetTextAlign(tview.AlignLeft)
 
+	helpView = tview.NewTextView()
+	helpView.SetTextAlign(tview.AlignLeft)
+	helpView.SetText("↑↓/PgUp/PgDn: 選択  P/Enter: 開く/再生  Backspace: 戻る  r: 更新  Esc: レコーダー選択  q: 終了")
+
 	root := tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(mainList, 0, 1, true).
+		AddItem(helpView, 1, 0, false).
 		AddItem(statusView, 1, 0, false)
 
 	app.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
