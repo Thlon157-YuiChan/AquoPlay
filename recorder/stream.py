@@ -47,8 +47,17 @@ class StreamWriter:
 
     def write(self, data):
         if self.stop.is_set():
-            return
-        self.q.put(data)
+            raise BrokenPipeError
+        while True:
+            if self.stop.is_set():
+                raise BrokenPipeError
+            try:
+                self.q.put(data, timeout=0.1)
+                break
+            except queue.Full:
+                continue
+        if self.stop.is_set():
+            raise BrokenPipeError
 
     def close(self):
         try:
