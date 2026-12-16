@@ -24,9 +24,11 @@ class StreamWriter:
     slow/stalled player does not block the DTCP receive loop (which would make
     the recorder time out and truncate the stream)."""
 
-    def __init__(self, max_chunks=256):
+    def __init__(self, loop, stop_event, max_chunks=256):
         self.q = queue.Queue(maxsize=max_chunks)
         self.stop = threading.Event()
+        self.loop = loop
+        self.stop_event = stop_event
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
 
@@ -43,6 +45,10 @@ class StreamWriter:
                 sys.stdout.buffer.flush()
             except BrokenPipeError:
                 self.stop.set()
+                try:
+                    self.loop.call_soon_threadsafe(self.stop_event.set)
+                except Exception:
+                    pass
                 break
 
     def write(self, data):
@@ -107,8 +113,10 @@ async def main() -> None:
         target_url = resource.url
 
         # Try DTCP-IP streaming first
+        loop = asyncio.get_event_loop()
+        stop_event = asyncio.Event()
         try:
-            writer = StreamWriter()
+            writer = StreamWriter(loop, stop_event)
             async with DTCPClient(creds, srm=store.load_srm(), on_srm_update=store.save_srm) as client:
                 chunks_received = False
 
@@ -117,7 +125,22 @@ async def main() -> None:
                     chunks_received = True
                     writer.write(data)
 
-                await client.stream(resource, on_data)
+                stream_task = asyncio.ensure_future(client.stream(resource, on_data))
+                stop_task = asyncio.ensure_future(stop_event.wait())
+                done, pending = await asyncio.wait(
+                    {stream_task, stop_task}, return_when=asyncio.FIRST_COMPLETED
+                )
+                for task in pending:
+                    task.cancel()
+                    try:
+                        await task
+                    except (asyncio.CancelledError, Exception):
+                        pass
+                if stop_event.is_set():
+                    writer.close()
+                    return  # Player closed; not an error
+                # Propagate any exception from the stream task.
+                await stream_task
             writer.close()
             return
         except BrokenPipeError:
@@ -138,10 +161,12 @@ async def main() -> None:
         # Direct HTTP streaming for unsupported E-EMI (e.g., E-EMI 0x0)
         import urllib.request
 
-        writer = StreamWriter()
+        writer = StreamWriter(loop, stop_event)
         req = urllib.request.urlopen(target_url)
         try:
             while True:
+                if stop_event.is_set():
+                    break
                 data = req.read(65536)
                 if not data:
                     break
