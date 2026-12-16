@@ -35,7 +35,7 @@ Flags are defined in `main()`: `--list`, `--folders`, `--server`.
 
 ## Architecture
 
-- `main.go` — Bubble Tea app (`model`, `Update`, `View`). Phases:
+- `main.go` — tview TUI app (`appState`). Phases:
   `phaseLoading` → `phaseServers` (when >1 recorder) → `phaseList`.
   Navigation is folder-based: `currentFolder` IDs, `subFolders`, `recordingsInFolder`,
   `parentFolder`. A synthetic folder id `"ALL"` shows every recording.
@@ -89,5 +89,5 @@ Python module), so `pydtcpip` must be installed as a console script.
 
 - Type aliases in `main.go` (`folder`, `server`, `recording`) alias `recorder.*`.
 - UI strings are in Japanese; keep that convention.
-- Lipgloss styles: `titleStyle`, `selStyle`, `dimStyle`.
-- Bubble Tea messages: `serversMsg`, `recordingsMsg`, `playbackDoneMsg`.
+- tview primitives: `mainList` (tview.List), `statusView` (tview.TextView).
+- No Bubble Tea messages; async updates via `app.QueueUpdateDraw`.

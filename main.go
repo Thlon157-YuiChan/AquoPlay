@@ -13,8 +13,8 @@ import (
 	"strconv"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"github.com/gdamore/tcell/v2"
+	"github.com/rivo/tview"
 
 	"github.com/Thlon157-YuiChan/AquoPlay/recorder"
 )
@@ -31,99 +31,61 @@ type folder = recorder.Folder
 type server = recorder.Server
 type recording = recorder.Recording
 
-type phase int
-
-const (
-	phaseLoading phase = iota
-	phaseServers
-	phaseList
-)
-
-type model struct {
-	phase         phase
+type appState struct {
 	servers       []server
 	serverIdx     int
 	folders       []folder
 	recs          []recording
 	currentFolder string
-	viewMode      string // "folders" or "recordings"
-	cursor        int
-	width         int
-	height        int
-	err           string
-	status        string
+	viewMode      string
 	serverURL     string
 	serverName    string
+	status        string
+	err           string
+	phase         int
 }
 
-type serversMsg struct {
-	servers []server
-	err     error
-}
-
-type recordingsMsg struct {
-	folders []folder
-	recs    []recording
-	err     error
-}
-
-type playbackDoneMsg struct {
-	err error
-}
-
-var (
-	titleStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("63"))
-	selStyle   = lipgloss.NewStyle().Background(lipgloss.Color("63")).Foreground(lipgloss.Color("230"))
-	dimStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
+const (
+	phaseLoading = iota
+	phaseServers
+	phaseList
 )
 
-func discoverCmd() tea.Cmd {
-	return func() tea.Msg {
-		servers, err := recorder.Discover(context.Background(), 5)
-		if err != nil {
-			return serversMsg{err: err}
+var state appState
+
+var (
+	app        *tview.Application
+	mainList   *tview.List
+	statusView *tview.TextView
+)
+
+func (s *appState) subFolders(parentID string) []folder {
+	var result []folder
+	for _, f := range s.folders {
+		if f.ParentID == parentID {
+			result = append(result, f)
 		}
-		if len(servers) == 0 {
-			return serversMsg{err: fmt.Errorf("レコーダーが見つかりませんでした")}
-		}
-		return serversMsg{servers: servers}
 	}
+	return result
 }
 
-func browseCmd(url string) tea.Cmd {
-	return func() tea.Msg {
-		res, err := recorder.Browse(context.Background(), url)
-		if err != nil {
-			return recordingsMsg{err: err}
+func (s *appState) recordingsInFolder(folderID string) []recording {
+	var result []recording
+	for _, r := range s.recs {
+		if r.ParentID == folderID {
+			result = append(result, r)
 		}
-		if len(res.Recordings) == 0 && len(res.Folders) == 0 {
-			return recordingsMsg{err: fmt.Errorf("録画が見つかりませんでした")}
-		}
-		return recordingsMsg{folders: res.Folders, recs: res.Recordings}
 	}
+	return result
 }
 
-func playCmd(url string, rec recording) tea.Cmd {
-	var playerBin string
-	var playerArgs string
-	title := recorder.ShellQuote(rec.Title)
-	if mpvBin != "" {
-		playerBin = mpvBin
-		playerArgs = fmt.Sprintf("--no-terminal --force-seekable=no --cache=yes --demuxer-max-bytes=512MiB --demuxer-max-back-bytes=512MiB --cache-pause=no --keep-open=yes --title=%s -", title)
-	} else {
-		playerBin = ffplayBin
-		playerArgs = fmt.Sprintf("-loglevel panic -nostats -autoexit -infbuf -window_title %s -i pipe:0", title)
+func (s *appState) parentFolder(folderID string) string {
+	for _, f := range s.folders {
+		if f.ID == folderID {
+			return f.ParentID
+		}
 	}
-
-	cmd, clean, err := recorder.PlayCommand(url, rec, playerBin, playerArgs)
-	if err != nil {
-		clean()
-		return func() tea.Msg { return playbackDoneMsg{err: err} }
-	}
-	return tea.ExecProcess(cmd, func(err error) tea.Msg {
-		clean()
-		return playbackDoneMsg{err: err}
-	})
+	return ""
 }
 
 func humanSize(n int64) string {
@@ -161,360 +123,231 @@ func shortDuration(s string) string {
 	return s
 }
 
-func (m model) Init() tea.Cmd {
-	if m.serverURL != "" {
-		return browseCmd(m.serverURL)
+func setStatus(msg string) {
+	state.status = msg
+	if statusView != nil {
+		statusView.SetText(msg)
 	}
-	return discoverCmd()
 }
 
-// subFolders returns folders whose parent is the given folder ID.
-func (m model) subFolders(parentID string) []folder {
-	var result []folder
-	for _, f := range m.folders {
-		if f.ParentID == parentID {
-			result = append(result, f)
-		}
+func populateServers() {
+	mainList.Clear()
+	for i, s := range state.servers {
+		idx := i
+		mainList.AddItem(fmt.Sprintf("%s  %s", s.Name, s.Model), s.URL, 0, func() {
+			startBrowse(state.servers[idx].URL, state.servers[idx].Name)
+		})
 	}
-	return result
+	mainList.SetCurrentItem(0)
 }
 
-// recordingsInFolder returns recordings whose parent is the given folder ID.
-func (m model) recordingsInFolder(folderID string) []recording {
-	var result []recording
-	for _, r := range m.recs {
-		if r.ParentID == folderID {
-			result = append(result, r)
-		}
+func populateList() {
+	mainList.Clear()
+	subFolders := state.subFolders(state.currentFolder)
+	var recs []recording
+	if state.currentFolder == "ALL" {
+		recs = state.recs
+	} else {
+		recs = state.recordingsInFolder(state.currentFolder)
 	}
-	return result
+	for _, f := range subFolders {
+		title := f.Title
+		if title == "" {
+			title = f.ID
+		}
+		mainList.AddItem(fmt.Sprintf("[D] %s", title), "", 0, nil)
+	}
+	for _, rec := range recs {
+		prefix := "E"
+		if !rec.Encrypted {
+			prefix = "F"
+		}
+		if rec.Broadcast {
+			prefix = "L"
+		}
+		line := fmt.Sprintf("%s  %s  %7s  %6s  %s",
+			prefix, shortDate(rec.Date), shortDuration(rec.Duration), humanSize(rec.Size), rec.Title)
+		mainList.AddItem(line, "", 0, nil)
+	}
+	mainList.SetCurrentItem(0)
 }
 
-// parentFolder returns the parent folder ID, or "" if at root.
-func (m model) parentFolder(folderID string) string {
-	for _, f := range m.folders {
-		if f.ID == folderID {
-			return f.ParentID
+func handleSelect() {
+	switch state.phase {
+	case phaseServers:
+		idx := mainList.GetCurrentItem()
+		if idx >= 0 && idx < len(state.servers) {
+			startBrowse(state.servers[idx].URL, state.servers[idx].Name)
+		}
+	case phaseList:
+		subFolders := state.subFolders(state.currentFolder)
+		var recs []recording
+		if state.currentFolder == "ALL" {
+			recs = state.recs
+		} else {
+			recs = state.recordingsInFolder(state.currentFolder)
+		}
+		idx := mainList.GetCurrentItem()
+		if idx < len(subFolders) {
+			if len(subFolders) > 0 {
+				state.currentFolder = subFolders[idx].ID
+				populateList()
+				setStatus("")
+			}
+		} else {
+			recIdx := idx - len(subFolders)
+			if recIdx >= 0 && recIdx < len(recs) {
+				playRecording(recs[recIdx])
+			}
 		}
 	}
-	return ""
 }
 
-func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	switch msg := msg.(type) {
-	case tea.WindowSizeMsg:
-		m.width, m.height = msg.Width, msg.Height
-		return m, nil
+func startBrowse(url, name string) {
+	state.serverURL = url
+	state.serverName = name
+	state.status = "録画を読み込んでいます..."
+	setStatus(state.status)
+	state.currentFolder = "0"
+	go func() {
+		res, err := recorder.Browse(context.Background(), url)
+		app.QueueUpdateDraw(func() {
+			if err != nil {
+				setStatus(err.Error())
+				state.phase = phaseList
+				return
+			}
+			if len(res.Recordings) == 0 && len(res.Folders) == 0 {
+				setStatus("録画が見つかりませんでした")
+				state.phase = phaseList
+				return
+			}
+			state.folders = res.Folders
+			state.recs = res.Recordings
+			state.phase = phaseList
+			setStatus("")
+			if state.currentFolder == "" {
+				state.currentFolder = "0"
+			}
+			hasAll := false
+			for _, f := range state.folders {
+				if f.ID == "ALL" {
+					hasAll = true
+					break
+				}
+			}
+			if !hasAll && len(state.recs) > 0 {
+				state.folders = append([]folder{{ID: "ALL", Title: "すべての録画", ParentID: "0"}}, state.folders...)
+			}
+			subFolders := state.subFolders(state.currentFolder)
+			recsInFolder := state.recordingsInFolder(state.currentFolder)
+			if len(subFolders) > 0 || len(recsInFolder) > 0 {
+				state.viewMode = "mixed"
+				setStatus("")
+			} else if len(state.recs) > 0 {
+				state.viewMode = "recordings"
+				state.currentFolder = "0"
+				setStatus("フォルダ構造が異なるため、全録画を表示しています。")
+			} else {
+				state.viewMode = "recordings"
+				setStatus("録画が見つかりませんでした。")
+			}
+			populateList()
+		})
+	}()
+}
 
-	case serversMsg:
-		if msg.err != nil {
-			m.err = msg.err.Error()
-			return m, nil
-		}
-		m.servers = msg.servers
-		if len(msg.servers) == 1 {
-			m.serverURL = msg.servers[0].URL
-			m.serverName = msg.servers[0].Name
-			m.status = "録画を読み込んでいます..."
-			m.err = ""
-			m.currentFolder = "0"
-			return m, browseCmd(m.serverURL)
-		}
-		m.serverIdx = 0
-		m.phase = phaseServers
-		return m, nil
+func startDiscover() {
+	setStatus("レコーダーを探しています...")
+	go func() {
+		servers, err := recorder.Discover(context.Background(), 5)
+		app.QueueUpdateDraw(func() {
+			if err != nil {
+				setStatus(err.Error())
+				return
+			}
+			if len(servers) == 0 {
+				setStatus("レコーダーが見つかりませんでした")
+				return
+			}
+			state.servers = servers
+			if len(servers) == 1 {
+				state.serverURL = servers[0].URL
+				state.serverName = servers[0].Name
+				state.status = "録画を読み込んでいます..."
+				setStatus(state.status)
+				state.currentFolder = "0"
+				startBrowse(state.serverURL, state.serverName)
+			} else {
+				state.phase = phaseServers
+				populateServers()
+				setStatus("")
+			}
+		})
+	}()
+}
 
-	case recordingsMsg:
-		if msg.err != nil {
-			m.err = msg.err.Error()
-			m.phase = phaseList
-			return m, nil
-		}
-		m.folders = msg.folders
-		m.recs = msg.recs
-		m.cursor = 0
-		m.phase = phaseList
-		m.err = ""
-		if m.currentFolder == "" {
-			m.currentFolder = "0"
-		}
-		hasAll := false
-		for _, f := range m.folders {
-			if f.ID == "ALL" {
-				hasAll = true
+func folderUp() {
+	if state.currentFolder == "ALL" {
+		state.currentFolder = "0"
+		populateList()
+		setStatus("")
+		return
+	}
+	parent := state.parentFolder(state.currentFolder)
+	if parent == "" {
+		parent = "0"
+	}
+	if parent != state.currentFolder {
+		state.currentFolder = parent
+		populateList()
+		setStatus("")
+		for state.currentFolder != "0" && len(state.subFolders(state.currentFolder)) == 0 && len(state.recordingsInFolder(state.currentFolder)) == 0 && state.currentFolder != "ALL" {
+			p := state.parentFolder(state.currentFolder)
+			if p == "" || p == state.currentFolder {
 				break
 			}
+			state.currentFolder = p
+			populateList()
+			setStatus("")
 		}
-		if !hasAll && len(m.recs) > 0 {
-			m.folders = append([]folder{{ID: "ALL", Title: "すべての録画", ParentID: "0"}}, m.folders...)
-		}
-		// Determine view mode: show folders if current folder has sub-folders
-		subFolders := m.subFolders(m.currentFolder)
-		recsInFolder := m.recordingsInFolder(m.currentFolder)
-		if len(subFolders) > 0 || len(recsInFolder) > 0 {
-			m.viewMode = "mixed"
-			m.status = ""
-		} else if len(m.recs) > 0 {
-			m.viewMode = "recordings"
-			m.currentFolder = "0"
-			m.status = "フォルダ構造が異なるため、全録画を表示しています。"
-		} else {
-			m.viewMode = "recordings"
-			m.status = "録画が見つかりませんでした。"
-		}
-		return m, nil
-
-	case playbackDoneMsg:
-		if msg.err != nil {
-			m.status = "再生に失敗しました: " + msg.err.Error()
-		} else {
-			m.status = ""
-		}
-		return m, nil
-
-	case tea.KeyMsg:
-		switch msg.String() {
-		case "ctrl+c", "q":
-			return m, tea.Quit
-		}
-		switch m.phase {
-		case phaseServers:
-			switch msg.String() {
-			case "up", "k":
-				if m.serverIdx > 0 {
-					m.serverIdx--
-				}
-			case "down", "j":
-				if m.serverIdx < len(m.servers)-1 {
-					m.serverIdx++
-				}
-			case "p", "P":
-				if len(m.servers) > 0 {
-					m.serverURL = m.servers[m.serverIdx].URL
-					m.serverName = m.servers[m.serverIdx].Name
-					m.status = "録画を読み込んでいます..."
-					m.err = ""
-					return m, browseCmd(m.serverURL)
-				}
-			}
-		case phaseList:
-			subFolders := m.subFolders(m.currentFolder)
-			recs := m.recordingsInFolder(m.currentFolder)
-			// In "ALL" mode, show all recordings
-			if m.currentFolder == "ALL" {
-				recs = m.recs
-			}
-			// Total items = subFolders + recs
-			totalItems := len(subFolders) + len(recs)
-
-			switch msg.String() {
-			case "up", "k":
-				if m.cursor > 0 {
-					m.cursor--
-				}
-			case "down", "j":
-				if m.cursor < totalItems-1 {
-					m.cursor++
-				}
-			case "pgup":
-				rows := m.height - 4
-				if rows < 1 {
-					rows = 1
-				}
-				m.cursor -= rows
-				if m.cursor < 0 {
-					m.cursor = 0
-				}
-			case "pgdown":
-				rows := m.height - 4
-				if rows < 1 {
-					rows = 1
-				}
-				totalItems := len(m.subFolders(m.currentFolder)) + len(m.recordingsInFolder(m.currentFolder))
-				if m.currentFolder == "ALL" {
-					totalItems = len(m.subFolders(m.currentFolder)) + len(m.recs)
-				}
-				m.cursor += rows
-				if m.cursor >= totalItems {
-					m.cursor = totalItems - 1
-				}
-				if m.cursor < 0 {
-					m.cursor = 0
-				}
-			case "r":
-				m.status = "録画を読み込んでいます..."
-				m.err = ""
-				return m, browseCmd(m.serverURL)
-			case "esc":
-				if len(m.servers) > 1 {
-					m.phase = phaseServers
-				}
-			case "p", "P", "enter":
-				if m.cursor < len(subFolders) {
-					// Open folder
-					if len(subFolders) > 0 {
-						m.currentFolder = subFolders[m.cursor].ID
-						m.cursor = 0
-						m.status = ""
-					}
-				} else {
-					// Play recording
-					recIdx := m.cursor - len(subFolders)
-					if recIdx >= 0 && recIdx < len(recs) {
-						m.status = "再生を開始しています..."
-						return m, playCmd(m.serverURL, recs[recIdx])
-					}
-				}
-			case "backspace":
-				if m.currentFolder == "ALL" {
-					m.currentFolder = "0"
-					m.cursor = 0
-					if len(m.subFolders(m.currentFolder)) > 0 {
-						m.viewMode = "folders"
-					} else {
-						m.viewMode = "recordings"
-					}
-				} else {
-					parent := m.parentFolder(m.currentFolder)
-					if parent == "" {
-						parent = "0"
-					}
-					if parent != m.currentFolder {
-						m.currentFolder = parent
-						m.cursor = 0
-						if len(m.subFolders(m.currentFolder)) > 0 {
-							m.viewMode = "folders"
-						} else {
-							m.viewMode = "recordings"
-						}
-						// If the folder is empty, go up further
-						for m.currentFolder != "0" && len(m.subFolders(m.currentFolder)) == 0 && len(m.recordingsInFolder(m.currentFolder)) == 0 && m.currentFolder != "ALL" {
-							p := m.parentFolder(m.currentFolder)
-							if p == "" || p == m.currentFolder {
-								break
-							}
-							m.currentFolder = p
-							m.cursor = 0
-							if len(m.subFolders(m.currentFolder)) > 0 {
-								m.viewMode = "folders"
-							} else {
-								m.viewMode = "recordings"
-							}
-						}
-					}
-				}
-			}
-		}
-		return m, nil
-	}
-	return m, nil
-}
-
-func (m model) View() string {
-	if m.err != "" {
-		return dimStyle.Render(m.err) + "\n\nq: 終了"
-	}
-	switch m.phase {
-	case phaseServers:
-		var b strings.Builder
-		b.WriteString(titleStyle.Render("レコーダーを選択") + "\n\n")
-		for i, s := range m.servers {
-			label := fmt.Sprintf("%s  %s", s.Name, dimStyle.Render(s.Model))
-			if i == m.serverIdx {
-				b.WriteString(selStyle.Render("❯ "+label) + "\n")
-			} else {
-				b.WriteString("  " + label + "\n")
-			}
-		}
-		b.WriteString("\n" + dimStyle.Render("↑↓: 選択  P: 決定  q: 終了"))
-		return b.String()
-	case phaseList:
-		return m.listView()
-	default:
-		return m.status + "\n\nq: 終了"
 	}
 }
 
-func (m model) listView() string {
-	var b strings.Builder
-	header := m.serverName
-	if header != "" {
-		header += "  " + dimStyle.Render(m.serverURL)
-	}
-	b.WriteString(titleStyle.Render(header) + "\n")
-	folderPath := m.currentFolder
-	if folderPath == "" || folderPath == "0" {
-		folderPath = "ルート"
-	}
-	b.WriteString(dimStyle.Render("フォルダ: "+folderPath) + "\n\n")
-
-	height := m.height
-	if height <= 0 {
-		height = 24
-	}
-	rows := height - 4
-	if rows < 1 {
-		rows = 1
-	}
-	width := m.width
-	if width <= 0 {
-		width = 80
-	}
-
-	subFolders := m.subFolders(m.currentFolder)
-	var recs []recording
-	if m.currentFolder == "ALL" {
-		recs = m.recs
+func playRecording(rec recording) {
+	setStatus("再生を開始しています...")
+	var playerBin string
+	var playerArgs string
+	title := recorder.ShellQuote(rec.Title)
+	if mpvBin != "" {
+		playerBin = mpvBin
+		playerArgs = fmt.Sprintf("--no-terminal --force-seekable=no --cache=yes --demuxer-max-bytes=512MiB --demuxer-max-back-bytes=512MiB --cache-pause=no --keep-open=yes --title=%s -", title)
 	} else {
-		recs = m.recordingsInFolder(m.currentFolder)
+		playerBin = ffplayBin
+		playerArgs = fmt.Sprintf("-loglevel panic -nostats -autoexit -infbuf -window_title %s -i pipe:0", title)
 	}
-	totalItems := len(subFolders) + len(recs)
-
-	startIdx := 0
-	if m.cursor >= rows {
-		startIdx = m.cursor - rows + 1
-	}
-	endIdx := startIdx + rows
-	if endIdx > totalItems {
-		endIdx = totalItems
-	}
-	for i := startIdx; i < endIdx; i++ {
-		if i < len(subFolders) {
-			f := subFolders[i]
-			title := f.Title
-			if title == "" {
-				title = f.ID
-			}
-			line := fmt.Sprintf("[D] %s", title)
-			if i == m.cursor {
-				b.WriteString(selStyle.MaxWidth(width).Render(line) + "\n")
-			} else {
-				b.WriteString(dimStyle.MaxWidth(width).Render(line) + "\n")
-			}
-		} else {
-			recIdx := i - len(subFolders)
-			rec := recs[recIdx]
-			prefix := "E"
-			if !rec.Encrypted {
-				prefix = "F"
-			}
-			if rec.Broadcast {
-				prefix = "L"
-			}
-			line := fmt.Sprintf("%s  %s  %7s  %6s  %s",
-				prefix, shortDate(rec.Date), shortDuration(rec.Duration), humanSize(rec.Size), rec.Title)
-			if i == m.cursor {
-				b.WriteString(selStyle.MaxWidth(width).Render(line) + "\n")
-			} else {
-				b.WriteString(dimStyle.MaxWidth(width).Render(line) + "\n")
-			}
+	go func() {
+		cmd, clean, err := recorder.PlayCommand(state.serverURL, rec, playerBin, playerArgs)
+		if err != nil {
+			clean()
+			app.QueueUpdateDraw(func() {
+				setStatus("再生に失敗しました: " + err.Error())
+			})
+			return
 		}
-	}
-	b.WriteString("\n" + dimStyle.Render("↑↓/PgUp/PgDn: 選択  P/Enter: 開く/再生  Backspace: 戻る  r: 更新  q: 終了"))
-	if m.status != "" {
-		b.WriteString("\n" + m.status)
-	}
-	return b.String()
+		app.Suspend(func() {
+			cmd.Run()
+		})
+		clean()
+		app.QueueUpdateDraw(func() {
+			setStatus("")
+		})
+	}()
+}
+
+func reloadBrowse() {
+	setStatus("録画を読み込んでいます...")
+	startBrowse(state.serverURL, state.serverName)
 }
 
 func listRecordings(serverURL string) error {
@@ -628,12 +461,6 @@ func main() {
 		os.Setenv("DISPLAY", ":0")
 	}
 
-	m := model{phase: phaseLoading, status: "レコーダーを探しています..."}
-	if *serverURL != "" {
-		m.serverURL = *serverURL
-		m.status = "録画を読み込んでいます..."
-	}
-
 	dataHome := os.Getenv("XDG_DATA_HOME")
 	if dataHome == "" {
 		dataHome = filepath.Join(os.Getenv("HOME"), ".local", "share")
@@ -642,8 +469,68 @@ func main() {
 		fmt.Fprintf(os.Stderr, "警告: credentials.env が見つかりません (%s)。ストリーミング再生に失敗する可能性があります。\n", filepath.Join(dataHome, "pydtcpip", "credentials.env"))
 	}
 
-	p := tea.NewProgram(m, tea.WithAltScreen())
-	if _, err := p.Run(); err != nil {
+	app = tview.NewApplication()
+	mainList = tview.NewList().ShowSecondaryText(false)
+	mainList.SetSelectedBackgroundColor(tcell.ColorBlue)
+	mainList.SetSelectedTextColor(tcell.ColorWhite)
+	statusView = tview.NewTextView().SetDynamicColors(true)
+	statusView.SetTextAlign(tview.AlignLeft)
+
+	root := tview.NewFlex().SetDirection(tview.FlexRow).
+		AddItem(mainList, 0, 1, true).
+		AddItem(statusView, 1, 0, false)
+
+	app.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
+		switch event.Key() {
+		case tcell.KeyCtrlC:
+			app.Stop()
+			return nil
+		}
+		switch event.Rune() {
+		case 'q':
+			app.Stop()
+			return nil
+		case 'r':
+			if state.phase == phaseList && state.serverURL != "" {
+				reloadBrowse()
+			}
+			return nil
+		case 'p', 'P':
+			handleSelect()
+			return nil
+		}
+		if event.Key() == tcell.KeyEscape {
+			if state.phase == phaseList && len(state.servers) > 1 {
+				state.phase = phaseServers
+				populateServers()
+				setStatus("")
+			}
+			return nil
+		}
+		if event.Key() == tcell.KeyBackspace || event.Key() == tcell.KeyBackspace2 {
+			if state.phase == phaseList {
+				folderUp()
+			}
+			return nil
+		}
+		return event
+	})
+
+	mainList.SetSelectedFunc(func(index int, mainText, secondaryText string, shortcut rune) {
+		handleSelect()
+	})
+
+	if *serverURL != "" {
+		state.serverURL = *serverURL
+		state.status = "録画を読み込んでいます..."
+		setStatus(state.status)
+		state.currentFolder = "0"
+		startBrowse(state.serverURL, "")
+	} else {
+		startDiscover()
+	}
+
+	if err := app.SetRoot(root, true).Run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
