@@ -318,25 +318,33 @@ func folderUp() {
 func playRecording(rec recording) {
 	setStatus("再生を開始しています...")
 	var playerBin string
-	var playerArgs string
-	title := recorder.ShellQuote(rec.Title)
+	var playerArgs []string
 	if mpvBin != "" {
 		playerBin = mpvBin
-		playerArgs = fmt.Sprintf("--no-terminal --force-seekable=no --cache=yes --demuxer-max-bytes=512MiB --demuxer-max-back-bytes=512MiB --cache-pause=no --keep-open=yes --title=%s -", title)
+		playerArgs = []string{"--no-terminal", "--force-seekable=no", "--cache=yes",
+			"--demuxer-max-bytes=512MiB", "--demuxer-max-back-bytes=512MiB",
+			"--cache-pause=no", "--keep-open=yes", "--title=" + rec.Title, "-"}
 	} else {
 		playerBin = ffplayBin
-		playerArgs = fmt.Sprintf("-loglevel panic -nostats -autoexit -infbuf -window_title %s -i pipe:0", title)
+		playerArgs = []string{"-loglevel", "panic", "-nostats", "-autoexit",
+			"-infbuf", "-window_title", rec.Title, "-i", "pipe:0"}
 	}
-	cmd, clean, err := recorder.PlayCommand(state.serverURL, rec, playerBin, playerArgs)
+
+	stream, err := recorder.StartStream(context.Background(), state.serverURL, rec.ID)
 	if err != nil {
-		clean()
 		setStatus("再生に失敗しました: " + err.Error())
 		return
 	}
+
+	cmd := exec.Command(playerBin, playerArgs...)
+	cmd.Stdin = stream.Stdout
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+
 	app.Suspend(func() {
 		cmd.Run()
+		stream.Close()
 	})
-	clean()
 	setStatus("")
 }
 
