@@ -20,9 +20,8 @@ import (
 )
 
 var (
-	pydtcpipBin string
-	ffplayBin   string
-	mpvBin      string
+	ffplayBin string
+	mpvBin    string
 )
 
 // Type aliases keep the rest of main.go readable while delegating to the
@@ -330,7 +329,7 @@ func playRecording(rec recording) {
 			"-infbuf", "-window_title", rec.Title, "-i", "pipe:0"}
 	}
 
-	stream, err := recorder.StartStream(context.Background(), state.serverURL, rec.ID)
+	stream, err := recorder.StartStream(context.Background(), state.serverURL, rec)
 	if err != nil {
 		setStatus("再生に失敗しました: " + err.Error())
 		return
@@ -444,19 +443,15 @@ func main() {
 		return
 	}
 
-	for _, bin := range []string{"pydtcpip", "ffplay"} {
+	for _, bin := range []string{"ffplay"} {
 		if _, err := exec.LookPath(bin); err != nil {
 			fmt.Fprintf(os.Stderr, "%s が見つかりません。PATH を確認してください。\n", bin)
 			os.Exit(1)
 		}
 	}
 
-	pydtcpipBin, _ = exec.LookPath("pydtcpip")
 	ffplayBin, _ = exec.LookPath("ffplay")
 	mpvBin, _ = exec.LookPath("mpv")
-	if pydtcpipBin == "" {
-		pydtcpipBin = "pydtcpip"
-	}
 	if ffplayBin == "" {
 		ffplayBin = "ffplay"
 	}

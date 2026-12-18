@@ -2,128 +2,108 @@ package recorder
 
 import (
 	"context"
-	_ "embed"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
+	"sync"
+	"time"
+
+	dtcpip "github.com/Thlon157-YuiChan/libdtcpip/dtcpip"
 )
 
-//go:embed stream.py
-var streamScript []byte
-
-// StreamProcess is a running stream.py invocation whose Stdout yields the
-// decoded MPEG-2 TS bytes.
+// StreamProcess is a running stream whose Stdout yields the decoded MPEG-2 TS bytes.
 type StreamProcess struct {
 	Cmd    *exec.Cmd
 	Stdout io.ReadCloser
 	cancel context.CancelFunc
 	clean  func()
+	stop   chan struct{}
+	done   chan struct{}
+	once   sync.Once
 }
 
-// StartStream launches stream.py for the given recording and returns a handle
-// whose Stdout is the decoded byte stream. The caller must call Close when
-// done.
-func StartStream(ctx context.Context, serverURL, recordingID string) (*StreamProcess, error) {
-	tmpDir, err := os.MkdirTemp("", "dtcpip-stream-")
+// StartStream launches a DTCP-IP stream for the given recording and returns a
+// handle whose Stdout is the decoded byte stream. The caller must call Close.
+func StartStream(ctx context.Context, serverURL string, rec Recording) (*StreamProcess, error) {
+	_ = serverURL
+	store := dtcpip.NewDeviceStore("")
+	creds, err := store.LoadCredentials("")
 	if err != nil {
 		return nil, err
 	}
-	clean := func() { os.RemoveAll(tmpDir) }
+	srmPtr, _ := store.LoadSRM()
+	var srm dtcpip.SRM
+	if srmPtr != nil {
+		srm = *srmPtr
+	} else {
+		srm = dtcpip.EmptySRM()
+	}
+	client := dtcpip.NewDTCPClient(creds, srm, func(s dtcpip.SRM) error { _ = store.SaveSRM(s); return nil }, 30*time.Second)
 
-	scriptPath := filepath.Join(tmpDir, "stream.py")
-	if err := os.WriteFile(scriptPath, streamScript, 0o644); err != nil {
-		clean()
-		return nil, err
+	size := int(rec.Size)
+	res := dtcpip.Resource{
+		URL:           rec.URL,
+		IsDTCP:        rec.Encrypted,
+		CleartextSize: &size,
 	}
 
-	pythonBin := FindPython()
-	if pythonBin == "" {
-		clean()
-		return nil, ErrNoPython
+	pr, pw := io.Pipe()
+	sp := &StreamProcess{
+		Stdout: pr,
+		stop:   make(chan struct{}),
+		done:   make(chan struct{}),
+		clean:  func() {},
 	}
-
 	cctx, cancel := context.WithCancel(ctx)
-	cmd := exec.CommandContext(cctx, pythonBin, scriptPath, serverURL, recordingID)
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		cancel()
-		clean()
-		return nil, err
-	}
-	// Capture stderr to a file? Keep simple: inherit? We'll set a pipe but drain in goroutine.
-	stderr, _ := cmd.StderrPipe()
+	sp.cancel = cancel
+
 	go func() {
-		buf := make([]byte, 4096)
-		for {
-			n, rerr := stderr.Read(buf)
-			if n > 0 {
-				// discard; callers can override by setting cmd.Stderr
+		defer close(sp.done)
+		defer pw.Close()
+		_, err := client.Stream(res, func(data []byte) error {
+			select {
+			case <-sp.stop:
+				return io.EOF
+			case <-cctx.Done():
+				return io.EOF
+			default:
 			}
-			if rerr != nil {
-				return
-			}
+			_, werr := pw.Write(data)
+			return werr
+		}, nil, nil)
+		if err != nil {
+			pw.CloseWithError(err)
 		}
 	}()
 
-	if err := cmd.Start(); err != nil {
-		cancel()
-		clean()
-		return nil, err
-	}
-
-	return &StreamProcess{Cmd: cmd, Stdout: stdout, cancel: cancel, clean: clean}, nil
+	return sp, nil
 }
 
-// Close terminates the stream and removes temp files.
+// Close terminates the stream and releases resources.
 func (s *StreamProcess) Close() error {
 	if s == nil {
 		return nil
 	}
-	if s.cancel != nil {
-		s.cancel()
-	}
-	if s.Stdout != nil {
-		s.Stdout.Close()
-	}
-	err := s.Cmd.Wait()
-	if s.clean != nil {
-		s.clean()
-	}
-	return err
+	s.once.Do(func() {
+		if s.cancel != nil {
+			s.cancel()
+		}
+		close(s.stop)
+		if s.Stdout != nil {
+			s.Stdout.Close()
+		}
+		<-s.done
+		if s.clean != nil {
+			s.clean()
+		}
+	})
+	return nil
 }
 
-// PlayCommand builds an exec.Cmd that runs stream.py piped into a player.
-// It returns the command plus a cleanup function to remove temp files; the
-// caller should invoke cleanup after the command finishes (e.g. in the
-// tea.ExecProcess callback).
+// PlayCommand is retained for API compatibility but no longer supported.
 func PlayCommand(serverURL string, rec Recording, playerBin, playerArgs string) (*exec.Cmd, func(), error) {
-	tmpDir, err := os.MkdirTemp("", "dtcpip-stream-")
-	if err != nil {
-		return nil, func() {}, err
-	}
-	clean := func() { os.RemoveAll(tmpDir) }
-
-	scriptPath := filepath.Join(tmpDir, "stream.py")
-	if err := os.WriteFile(scriptPath, streamScript, 0o644); err != nil {
-		clean()
-		return nil, func() {}, err
-	}
-
-	pythonBin := FindPython()
-	if pythonBin == "" {
-		clean()
-		return nil, func() {}, ErrNoPython
-	}
-
-	title := ShellQuote(rec.Title)
-	_ = title
-	script := fmt.Sprintf("%s %s %s %s | %s %s",
-		pythonBin, scriptPath, ShellQuote(serverURL), ShellQuote(rec.ID), playerBin, playerArgs)
-	cmd := exec.Command("sh", "-c", script)
-	return cmd, clean, nil
+	return nil, func() {}, fmt.Errorf("PlayCommand is no longer supported; use StartStream")
 }
 
 // ShellQuote single-quotes a string for safe use in a shell command.
