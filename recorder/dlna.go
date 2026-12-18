@@ -203,7 +203,7 @@ func browseAll(ctx context.Context, client cdClient, rootID string) ([]Folder, [
 			if total > 0 && start >= total {
 				break
 			}
-			if num < 100 {
+			if total == 0 && num < 100 {
 				break
 			}
 		}
