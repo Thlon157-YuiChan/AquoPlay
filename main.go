@@ -322,7 +322,7 @@ func playRecording(rec recording) {
 		playerBin = mpvBin
 		playerArgs = []string{"--no-terminal", "--force-seekable=no", "--cache=yes",
 			"--demuxer-max-bytes=512MiB", "--demuxer-max-back-bytes=512MiB",
-			"--cache-pause=no", "--keep-open=yes", "--title=" + rec.Title, "-"}
+			"--cache-pause=no", "--keep-open=yes", "--input-ipc-server=/tmp/aquoplay-mpv.sock", "--title=" + rec.Title, "-"}
 	} else {
 		playerBin = ffplayBin
 		playerArgs = []string{"-loglevel", "panic", "-nostats", "-autoexit",
