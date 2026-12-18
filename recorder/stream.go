@@ -40,9 +40,6 @@ func StartStream(ctx context.Context, serverURL string, rec Recording) (*StreamP
 		srm = dtcpip.EmptySRM()
 	}
 	client := dtcpip.NewDTCPClient(creds, srm, func(s dtcpip.SRM) error { _ = store.SaveSRM(s); return nil }, 30*time.Second)
-	// libdtcpip uses http.Client.Timeout as an overall request timeout, which
-	// aborts long-running streams (and pauses) prematurely. Disable it.
-	client.HTTPClient.Timeout = 0
 
 	size := int(rec.Size)
 	res := dtcpip.Resource{
