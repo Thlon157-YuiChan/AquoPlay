@@ -107,6 +107,7 @@ MIT
 
 ## 謝辞
 
+- [pydtcpip](https://pypi.org/project/pydtcpip/) — DTCP-IP / DLNA プロトコル実装（オリジナル）
 - [libdtcpip](https://github.com/Thlon157-YuiChan/libdtcpip) — DTCP-IP プロトコル実装
 - [libaquo](https://github.com/Thlon157-YuiChan/libaquo) — DLNA ブラウズ/ストリーミングラッパー
 - [goupnp](https://github.com/huin/goupnp) — DLNA/UPnP 発見・ブラウズ
