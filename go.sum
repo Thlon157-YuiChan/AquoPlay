@@ -1,3 +1,7 @@
+github.com/Thlon157-YuiChan/libaquo v0.1.1 h1:Wlnm+PtHNEOKPBw7mZT9QVrHG6oSie+T488tLDTxiqI=
+github.com/Thlon157-YuiChan/libaquo v0.1.1/go.mod h1:6yITWO7rr+XTvY+sveepW9vxSUdvr2GrigdglJf3L0U=
+github.com/Thlon157-YuiChan/libdtcpip v0.1.0 h1:G3cIP2QJnegJVbza8haSjs9WYFTj4Bsa/Nn9cmvAlaw=
+github.com/Thlon157-YuiChan/libdtcpip v0.1.0/go.mod h1:R1g3b1xZrr+bX26ivKFWadJYeywUb7BTfH4rhk2B5Zg=
 github.com/gdamore/encoding v1.0.1 h1:YzKZckdBL6jVt2Gc+5p82qhrGiqMdG/eNs6Wy0u3Uhw=
 github.com/gdamore/encoding v1.0.1/go.mod h1:0Z0cMFinngz9kS1QfMjCP8TY7em3bZYeeklsSDPivEo=
 github.com/gdamore/tcell/v2 v2.8.1 h1:KPNxyqclpWpWQlPLx6Xui1pMk8S+7+R37h3g07997NU=

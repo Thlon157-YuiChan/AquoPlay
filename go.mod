@@ -3,13 +3,13 @@ module github.com/Thlon157-YuiChan/AquoPlay
 go 1.27.4
 
 require (
-	github.com/Thlon157-YuiChan/libaquo v0.0.0
+	github.com/Thlon157-YuiChan/libaquo v0.1.1
 	github.com/gdamore/tcell/v2 v2.8.1
 	github.com/rivo/tview v0.42.0
 )
 
 require (
-	github.com/Thlon157-YuiChan/libdtcpip v0.0.0 // indirect
+	github.com/Thlon157-YuiChan/libdtcpip v0.1.0 // indirect
 	github.com/gdamore/encoding v1.0.1 // indirect
 	github.com/huin/goupnp v1.3.1 // indirect
 	github.com/lucasb-eyer/go-colorful v1.2.0 // indirect
@@ -20,7 +20,3 @@ require (
 	golang.org/x/term v0.28.0 // indirect
 	golang.org/x/text v0.21.0 // indirect
 )
-
-replace github.com/Thlon157-YuiChan/libdtcpip => ../libdtcpip
-
-replace github.com/Thlon157-YuiChan/libaquo => ../libaquo
