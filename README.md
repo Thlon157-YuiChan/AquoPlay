@@ -105,10 +105,13 @@ for _, rec := range res.Recordings {
 
 MIT
 
-## 謝辞
+## 使用ライブラリ
 
-- [pydtcpip](https://pypi.org/project/pydtcpip/) — DTCP-IP / DLNA プロトコル実装（オリジナル）
 - [libdtcpip](https://github.com/Thlon157-YuiChan/libdtcpip) — DTCP-IP プロトコル実装
 - [libaquo](https://github.com/Thlon157-YuiChan/libaquo) — DLNA ブラウズ/ストリーミングラッパー
 - [goupnp](https://github.com/huin/goupnp) — DLNA/UPnP 発見・ブラウズ
+
+## 謝辞
+
+- [pydtcpip](https://pypi.org/project/pydtcpip/) — DTCP-IP / DLNA プロトコル実装（オリジナル）
 - [@markun_Dh](https://x.com/markun_Dh) — DTCP-IP 鍵についての研究
