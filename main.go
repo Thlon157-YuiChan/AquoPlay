@@ -1,6 +1,6 @@
 // Command aquoplay is a small terminal UI for streaming recordings stored on
-// a DTCP-IP compatible recorder. It drives the pydtcpip CLI for discovery and
-// playback, and hands the decoded MPEG-2 TS stream to ffplay.
+// a DTCP-IP compatible recorder. It uses libaquo for DLNA discovery/browsing
+// and DTCP-IP streaming, and hands the decoded MPEG-2 TS stream to mpv/ffplay.
 package main
 
 import (
